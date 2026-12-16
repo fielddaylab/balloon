@@ -172,18 +172,56 @@ var GamePlayScene = function(game, stage)
   var maxAltitude = 0;
   var numFuelCollected = 0;
 
-  // Keeps the OGD game_segment in step with the game's own current mode.
+  // Keeps the OGD game_segment and game_state in step with the game's mode.
+  //
   // In simplelog every event carried `level:0` (Balloon has no numbered levels;
   // the mode is the real segment), so level is kept at 0 and the mode travels
   // alongside it rather than being dropped.
-  var syncLevelSegment = function ()
+  //
+  // game_state carries the two flight variables that make an input event
+  // interpretable: Balloon is a flight sim, and a burn or flap means nothing
+  // without knowing where the balloon was and how much fuel was left.
+  //   al - altitude (balloon.wy)
+  //   fu - fuel remaining
+  // Keys are two characters on purpose: game_state is serialised into EVERY
+  // event, so key length is paid dozens of times per session. Measured cost of
+  // this object is +6.70% bytes on the wire (test/ogdlog.bytes.js).
+  //
+  // Deliberately NOT in game_state: distance, temperature and the attempt
+  // count. The burn/flap events already carry all three inside their
+  // startState/endState objects, and COMPLETE carries numLevelsAttempted, so
+  // adding them to game_state would repeat event_data on every event for a
+  // further +5.35% (measured). See the enrichment plan on the Planka card.
+  // `before` lets a call site supply the values as they stood BEFORE its own
+  // event, which the schema requires. It matters for burn/flap: those fire on
+  // RELEASE, by which point balloon.wy and fuel already reflect the burn, so
+  // the live values would describe the outcome rather than the context.
+  var gameState = function (before)
+  {
+    // `balloon` does not exist until a mode has been entered, and `fuel` is
+    // undefined before self.ready() runs, so both are guarded.
+    var num = function (v, d) {
+      return typeof v === "number" ? Number(v.toFixed(d)) : 0;
+    };
+    if (before) {
+      return { al: num(before.altitude, 1), fu: num(before.fuelLevel, 1) };
+    }
+    return {
+      al: balloon ? num(balloon.wy, 1) : 0,
+      fu: num(fuel, 1)
+    };
+  }
+
+  var syncLevelSegment = function (before)
   {
     mySlog.setGameSegment({ level: 0, levelType: self.currentLevel });
+    mySlog.setGameState(gameState(before));
   }
 
   self.log_level_begin = function(type, tutCompletion)
   {
     mySlog.setGameSegment({ level: 0, levelType: type });
+    mySlog.setGameState(gameState());
     mySlog.logEvent(BalloonEvents.BEGIN.id, BalloonEvents.BEGIN.name, {
       levelType:type,
       tutorialCompletion:tutCompletion
@@ -192,7 +230,10 @@ var GamePlayScene = function(game, stage)
 
   self.log_burn_release = function(time, startState, endState)
   {
-    syncLevelSegment();
+    // fires on release: startState is the flight state when the player began
+    // the input, which is the context the event needs. endState (the outcome)
+    // is in event_data.
+    syncLevelSegment(startState);
     mySlog.logEvent(BalloonEvents.BURN_RELEASE.id, BalloonEvents.BURN_RELEASE.name, {
       levelType:self.currentLevel,
       heldTime:time,
@@ -203,7 +244,10 @@ var GamePlayScene = function(game, stage)
 
   self.log_flap_release = function(time, startState, endState)
   {
-    syncLevelSegment();
+    // fires on release: startState is the flight state when the player began
+    // the input, which is the context the event needs. endState (the outcome)
+    // is in event_data.
+    syncLevelSegment(startState);
     mySlog.logEvent(BalloonEvents.FLAP_RELEASE.id, BalloonEvents.FLAP_RELEASE.name, {
       levelType:self.currentLevel,
       heldTime:time,
