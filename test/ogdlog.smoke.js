@@ -87,24 +87,38 @@ check(logger.getSchemaVersion() === EXPECTED_SCHEMA,
     "schema version is the module default \"" + EXPECTED_SCHEMA +
     "\" (the game calls no setSchemaVersion())");
 
-logger.setGameSegment({ level: 0, levelType: "STANDARD" });
+// OGD 1.0 enrichment: syncLevelSegment() in gameplayScene.js sets the segment
+// and a 2-scalar flight game_state before every event. Mirrored here. For
+// burn/flap the game passes startState, i.e. the state BEFORE the input.
+const sync = (levelType, al, fu) => {
+    logger.setGameSegment({ level: 0, levelType: levelType });
+    logger.setGameState({ al: al, fu: fu });
+};
+
+sync("STANDARD", 0, 40);
 logger.logEvent(BalloonEvents.BEGIN.id, BalloonEvents.BEGIN.name,
     { levelType: "STANDARD", tutorialCompletion: true });
+sync("STANDARD", 10, 40);  // = startState of the burn below
 logger.logEvent(BalloonEvents.BURN_RELEASE.id, BalloonEvents.BURN_RELEASE.name,
     { levelType: "STANDARD", heldTime: 1.4,
       startState: { altitude: 10, temperature: 50, distance: 0, fuelLevel: 40 },
       endState: { altitude: 24, temperature: 71, distance: 3, fuelLevel: 37 } });
+sync("STANDARD", 24, 37);  // = startState of the flap below
 logger.logEvent(BalloonEvents.FLAP_RELEASE.id, BalloonEvents.FLAP_RELEASE.name,
     { levelType: "STANDARD", heldTime: 0.6,
       startState: { altitude: 24, temperature: 71, distance: 3, fuelLevel: 37 },
       endState: { altitude: 18, temperature: 60, distance: 5, fuelLevel: 37 } });
+sync("STANDARD", 18, 37);
 logger.logEvent(BalloonEvents.FUEL_COLLECT.id, BalloonEvents.FUEL_COLLECT.name,
     { levelType: "STANDARD", distance: 120, beforeFuel: 37, afterFuel: 57, numFuelsCollected: 1 });
+sync("STANDARD", 88, 12);
 logger.logEvent(BalloonEvents.COMPLETE.id, BalloonEvents.COMPLETE.name,
     { gamemode: "STANDARD", levelType: "STANDARD", distance: 400, fuelLevel: 12,
       topScore: 512, numLevelsAttempted: 1, maximumAltitude: 88 });
+sync("MEDITATE", 140, 40);
 logger.logEvent(BalloonEvents.MEDITATE_END.id, BalloonEvents.MEDITATE_END.name,
     { levelType: "MEDITATE", totalTimeInMeditate: 95.5 });
+sync("FREE", 60, 40);
 logger.logEvent(BalloonEvents.FREE_END.id, BalloonEvents.FREE_END.name,
     { levelType: "FREE", totalTimeInFree: 42.0 });
 logger.flush();
@@ -127,9 +141,35 @@ check(events.length === 7, "all 7 events in the batch");
 check(JSON.stringify(events.map(e => e.event_name)) ===
       JSON.stringify(["BEGIN", "BURN_RELEASE", "FLAP_RELEASE", "FUEL_COLLECT", "COMPLETE", "MEDITATE_END", "FREE_END"]),
       "event names unchanged from the simplelog era");
+// Pin the actual catalog codes. A mistyped OGDEvents path yields undefined
+// silently, and a plausible-but-wrong code is worse than a crash: it
+// mis-aligns this game against every other game in cross-game analyses.
+check(JSON.stringify(events.map(e => e.event_id)) ===
+      JSON.stringify([3100, 4504, 4205, 4503, 3101, 3001, 3001]),
+      "event_ids are the reserved catalog codes 3100/4504/4205/4503/3101/3001/3001");
 check(events.every(e => typeof e.event_id === "number"), "every event carries a numeric event_id");
 check(events.every(e => "event_data" in e), "every event carries event_data (log.php rejects v1.0 events without it)");
 check(events.every(e => "game_segment" in e), "game_segment carries the level");
+
+// --- OGD 1.0 enrichment -------------------------------------------------
+check(events.every(e => "game_state" in e), "every event carries game_state");
+const states = events.map(e => JSON.parse(e.game_state));
+check(states.every(s => Object.keys(s).join(",") === "al,fu"),
+      "game_state has the same two keys on every event (al,fu), as the schema requires");
+check(states.every(s => typeof s.al === "number" && typeof s.fu === "number"),
+      "game_state values are all plain scalars - no arrays, no nesting");
+// A burn fires on RELEASE: game_state must be the flight state the player
+// began the input from (startState), not the outcome (endState).
+const burn = events.find(e => e.event_name === "BURN_RELEASE");
+const burnState = JSON.parse(burn.game_state);
+const burnData = JSON.parse(burn.event_data);
+check(burnState.al === burnData.startState.altitude && burnState.fu === burnData.startState.fuelLevel,
+      "BURN_RELEASE game_state is the pre-burn flight state, not the post-burn one");
+check(burnState.al !== burnData.endState.altitude,
+      "BURN_RELEASE game_state is distinguishable from endState (not duplicating the outcome)");
+// The mode stays in game_segment, which the migration PR already established.
+check(events.every(e => Object.keys(JSON.parse(e.game_segment)).join(",") === "level,levelType"),
+      "game_segment stays {level, levelType} - the mode is not duplicated into game_state");
 check(events.every(e => "session_sequence_index" in e), "session_sequence_index present");
 
 // The wire schema_version must equal the module default too, since the game
