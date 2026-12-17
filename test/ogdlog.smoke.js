@@ -127,10 +127,103 @@ check(events.length === 7, "all 7 events in the batch");
 check(JSON.stringify(events.map(e => e.event_name)) ===
       JSON.stringify(["BEGIN", "BURN_RELEASE", "FLAP_RELEASE", "FUEL_COLLECT", "COMPLETE", "MEDITATE_END", "FREE_END"]),
       "event names unchanged from the simplelog era");
-check(events.every(e => typeof e.event_id === "number"), "every event carries a numeric event_id");
 check(events.every(e => "event_data" in e), "every event carries event_data (log.php rejects v1.0 events without it)");
-check(events.every(e => "game_segment" in e), "game_segment carries the level");
+check(events.every(e => "game_segment" in e), "game_segment is present on every event");
 check(events.every(e => "session_sequence_index" in e), "session_sequence_index present");
+
+// --- each event's ACTUAL code, paired by position AND name -----------------
+// `typeof event_id === "number"` only catches an undefined OGDEvents path. Both
+// this test and src/utils/ogdlog.entry.js read the SAME BalloonEvents map, so a
+// wrong-but-valid mapping would satisfy a type check in both places and ship
+// silently. Naming the expected enum path per event breaks that agreement: the
+// test now states what each event MUST be rather than echoing whatever the map
+// says. The name is asserted alongside the code so a reordering fails loudly
+// instead of quietly checking the wrong row.
+const EXPECTED_EVENTS = [
+    ["BEGIN",        OGDEvents.Segmentation.ExclusiveTopologicalSegments.StartSegmentLevel],
+    ["BURN_RELEASE", OGDEvents.PlayerAction.ResourceManagement.UseResource],
+    ["FLAP_RELEASE", OGDEvents.PlayerAction.PointAndClick.UseObject],
+    ["FUEL_COLLECT", OGDEvents.PlayerAction.ResourceManagement.Collect],
+    ["COMPLETE",     OGDEvents.Segmentation.ExclusiveTopologicalSegments.EndSegmentLevel],
+    ["MEDITATE_END", OGDEvents.Segmentation.GlobalGameplaySegments.EndGlobalSegment],
+    ["FREE_END",     OGDEvents.Segmentation.GlobalGameplaySegments.EndGlobalSegment],
+];
+check(events.length === EXPECTED_EVENTS.length,
+      "the batch holds exactly the " + EXPECTED_EVENTS.length + " events asserted below");
+EXPECTED_EVENTS.forEach(([name, id], i) => {
+    const e = events[i] || {};
+    check(e.event_name === name && e.event_id === id,
+          "events[" + i + "] is " + name + " carrying event_id " + id +
+          " (got " + e.event_name + "/" + e.event_id + ")");
+});
+
+// MEDITATE_END and FREE_END deliberately SHARE EndGlobalSegment: both are "left
+// an open-ended mode", and event_name is what separates them. Asserted rather
+// than left implicit, so nobody "fixes" it into two distinct codes.
+check(events[5].event_id === events[6].event_id &&
+      events[5].event_name !== events[6].event_name,
+      "MEDITATE_END and FREE_END share EndGlobalSegment but keep distinct names");
+
+// --- literal pins: catch a silent upstream RENUMBERING ---------------------
+// Every assertion above is expressed in enum paths, so it follows the package
+// wherever it goes -- if opengamedata-log-js renumbered StartSegmentLevel, the
+// game and this test would move together and nothing would fail, while every
+// already-collected row in the database kept the old code. These literals are
+// the only check that can see that happen. There is no documented code table in
+// this repo's readme.md to assert against, so the literal lives here with the
+// enum it must equal named beside it.
+// Verified against opengamedata-log-js 3.0.0-rc1 (package.json dependency).
+check(OGDEvents.Segmentation.ExclusiveTopologicalSegments.StartSegmentLevel === 3100,
+      "package code pin: Segmentation.ExclusiveTopologicalSegments.StartSegmentLevel === 3100");
+check(OGDEvents.Segmentation.ExclusiveTopologicalSegments.EndSegmentLevel === 3101,
+      "package code pin: Segmentation.ExclusiveTopologicalSegments.EndSegmentLevel === 3101");
+check(OGDEvents.Segmentation.GlobalGameplaySegments.EndGlobalSegment === 3001,
+      "package code pin: Segmentation.GlobalGameplaySegments.EndGlobalSegment === 3001");
+check(OGDEvents.PlayerAction.ResourceManagement.UseResource === 4504,
+      "package code pin: PlayerAction.ResourceManagement.UseResource === 4504");
+check(OGDEvents.PlayerAction.ResourceManagement.Collect === 4503,
+      "package code pin: PlayerAction.ResourceManagement.Collect === 4503");
+check(OGDEvents.PlayerAction.PointAndClick.UseObject === 4205,
+      "package code pin: PlayerAction.PointAndClick.UseObject === 4205");
+
+// --- payload VALUES, not just presence -------------------------------------
+// The package serialises event_data and game_segment to JSON strings on the
+// wire, so parse them back before inspecting. These assert the exact values
+// this test passed in above: presence alone would pass even if the adapter
+// dropped or rewrote the payload.
+const dataOf = (e) => typeof e.event_data === "string" ? JSON.parse(e.event_data) : (e.event_data || {});
+const segOf = (e) => typeof e.game_segment === "string" ? JSON.parse(e.game_segment) : (e.game_segment || {});
+
+check(events.every(e => segOf(e).level === 0 && segOf(e).levelType === "STANDARD"),
+      "game_segment carries the {level: 0, levelType: \"STANDARD\"} set via setGameSegment()");
+
+check(dataOf(events[0]).tutorialCompletion === true &&
+      dataOf(events[0]).levelType === "STANDARD",
+      "BEGIN event_data round-trips tutorialCompletion=true, levelType=STANDARD");
+
+const burn = dataOf(events[1]);
+check(burn.heldTime === 1.4 && burn.startState.altitude === 10 && burn.startState.fuelLevel === 40 &&
+      burn.endState.altitude === 24 && burn.endState.temperature === 71,
+      "BURN_RELEASE event_data round-trips heldTime and the nested start/end balloon state");
+
+const flap = dataOf(events[2]);
+check(flap.heldTime === 0.6 && flap.startState.altitude === 24 && flap.endState.altitude === 18,
+      "FLAP_RELEASE event_data round-trips heldTime=0.6 and the descent from altitude 24 to 18");
+
+const fuel = dataOf(events[3]);
+check(fuel.distance === 120 && fuel.beforeFuel === 37 && fuel.afterFuel === 57 &&
+      fuel.numFuelsCollected === 1,
+      "FUEL_COLLECT event_data round-trips beforeFuel=37 -> afterFuel=57, numFuelsCollected=1");
+
+const complete = dataOf(events[4]);
+check(complete.distance === 400 && complete.fuelLevel === 12 && complete.topScore === 512 &&
+      complete.maximumAltitude === 88 && complete.numLevelsAttempted === 1,
+      "COMPLETE event_data round-trips distance=400, topScore=512, maximumAltitude=88");
+
+check(dataOf(events[5]).totalTimeInMeditate === 95.5 && dataOf(events[5]).levelType === "MEDITATE",
+      "MEDITATE_END event_data round-trips totalTimeInMeditate=95.5");
+check(dataOf(events[6]).totalTimeInFree === 42.0 && dataOf(events[6]).levelType === "FREE",
+      "FREE_END event_data round-trips totalTimeInFree=42.0");
 
 // The wire schema_version must equal the module default too, since the game
 // configures nothing. (Historical note: LogUtils.BuildOGDUrl() writes the
