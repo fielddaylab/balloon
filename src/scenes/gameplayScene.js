@@ -172,145 +172,93 @@ var GamePlayScene = function(game, stage)
   var maxAltitude = 0;
   var numFuelCollected = 0;
 
+  // Keeps the OGD game_segment in step with the game's own current mode.
+  // In simplelog every event carried `level:0` (Balloon has no numbered levels;
+  // the mode is the real segment), so level is kept at 0 and the mode travels
+  // alongside it rather than being dropped.
+  var syncLevelSegment = function ()
+  {
+    mySlog.setGameSegment({ level: 0, levelType: self.currentLevel });
+  }
+
   self.log_level_begin = function(type, tutCompletion)
   {
-    var log_data =
-    {
-      level:0,
-      event:"BEGIN",
-      event_data_complex:{
-        levelType:type,
-        tutorialCompletion:tutCompletion
-      }
-    };
-    
-    log_data.event_data_complex = JSON.stringify(log_data.event_data_complex);
-    mySlog.log(log_data);
-    //console.log(log_data);
+    mySlog.setGameSegment({ level: 0, levelType: type });
+    mySlog.logEvent(BalloonEvents.BEGIN.id, BalloonEvents.BEGIN.name, {
+      levelType:type,
+      tutorialCompletion:tutCompletion
+    });
   }
 
   self.log_burn_release = function(time, startState, endState)
   {
-    var log_data =
-    {
-      level:0,
-      event:"CUSTOM",
-      event_custom:1,
-      event_data_complex:{
-        event_custom:"BURN_RELEASE",
-        levelType:self.currentLevel,
-        heldTime:time,
-        startState:startState,
-        endState:endState,
-      }
-    };
-    
-    log_data.event_data_complex = JSON.stringify(log_data.event_data_complex);
-    mySlog.log(log_data);
-    //console.log(log_data);
+    syncLevelSegment();
+    mySlog.logEvent(BalloonEvents.BURN_RELEASE.id, BalloonEvents.BURN_RELEASE.name, {
+      levelType:self.currentLevel,
+      heldTime:time,
+      startState:startState,
+      endState:endState,
+    });
   }
 
   self.log_flap_release = function(time, startState, endState)
   {
-    var log_data =
-    {
-      level:0,
-      event:"CUSTOM",
-      event_custom:2,
-      event_data_complex:{
-        event_custom:"FLAP_RELEASE",
-        levelType:self.currentLevel,
-        heldTime:time,
-        startState:startState,
-        endState:endState,
-      }
-    };
-    
-    log_data.event_data_complex = JSON.stringify(log_data.event_data_complex);
-    mySlog.log(log_data);
-    //console.log(log_data);
+    syncLevelSegment();
+    mySlog.logEvent(BalloonEvents.FLAP_RELEASE.id, BalloonEvents.FLAP_RELEASE.name, {
+      levelType:self.currentLevel,
+      heldTime:time,
+      startState:startState,
+      endState:endState,
+    });
   }
 
   self.log_level_end = function(gamemode, dist, fuel, highScore, numLevels, maxAlt)
   {
     self.numLevels++;
-    var log_data =
-    {
-      level:0,
-      event:"COMPLETE",
-      event_data_complex:{
-        gamemode:gamemode,
-        levelType:self.currentLevel,
-        distance:dist,
-        fuelLevel:fuel,
-        topScore:highScore,
-        numLevelsAttempted:self.numLevels,
-        maximumAltitude:maxAlt
-      }
-    };
-    
-    log_data.event_data_complex = JSON.stringify(log_data.event_data_complex);
-    mySlog.log(log_data);
-    //console.log(log_data);
+    syncLevelSegment();
+    mySlog.logEvent(BalloonEvents.COMPLETE.id, BalloonEvents.COMPLETE.name, {
+      gamemode:gamemode,
+      levelType:self.currentLevel,
+      distance:dist,
+      fuelLevel:fuel,
+      topScore:highScore,
+      numLevelsAttempted:self.numLevels,
+      maximumAltitude:maxAlt
+    });
+    // a run can end with the page unloading, so push the batch now
+    mySlog.flush();
   }
 
   self.log_meditate_end = function(time)
   {
-    var log_data =
-    {
-      level:0,
-      event:"CUSTOM",
-      event_custom:3,
-      event_data_complex:{
-        event_custom:"MEDITATE_END",
-        levelType:self.currentLevel,
-        totalTimeInMeditate:time
-      }
-    };
-    
-    log_data.event_data_complex = JSON.stringify(log_data.event_data_complex);
-    mySlog.log(log_data);
-    //console.log(log_data);
+    syncLevelSegment();
+    mySlog.logEvent(BalloonEvents.MEDITATE_END.id, BalloonEvents.MEDITATE_END.name, {
+      levelType:self.currentLevel,
+      totalTimeInMeditate:time
+    });
+    mySlog.flush();
   }
 
   self.log_free_end = function(time)
   {
-    var log_data =
-    {
-      event:"CUSTOM",
-      event_custom:4,
-      event_data_complex:{
-        event_custom:"FREE_END",
-        levelType:self.currentLevel,
-        totalTimeInFree:time
-      }
-    };
-    
-    log_data.event_data_complex = JSON.stringify(log_data.event_data_complex);
-    mySlog.log(log_data);
-    //console.log(log_data);
+    syncLevelSegment();
+    mySlog.logEvent(BalloonEvents.FREE_END.id, BalloonEvents.FREE_END.name, {
+      levelType:self.currentLevel,
+      totalTimeInFree:time
+    });
+    mySlog.flush();
   }
 
   self.log_fuel_collect = function(dist, fuel1, fuel2, numFuels)
   {
-    var log_data =
-    {
-      level:0,
-      event:"CUSTOM",
-      event_custom:5,
-      event_data_complex:{
-        event_custom:"FUEL_COLLECT",
-        levelType:self.currentLevel,
-        distance:dist,
-        beforeFuel:fuel1,
-        afterFuel:fuel2,
-        numFuelsCollected:numFuels
-      }
-    };
-    
-    log_data.event_data_complex = JSON.stringify(log_data.event_data_complex);
-    mySlog.log(log_data);
-    //console.log(log_data);
+    syncLevelSegment();
+    mySlog.logEvent(BalloonEvents.FUEL_COLLECT.id, BalloonEvents.FUEL_COLLECT.name, {
+      levelType:self.currentLevel,
+      distance:dist,
+      beforeFuel:fuel1,
+      afterFuel:fuel2,
+      numFuelsCollected:numFuels
+    });
   }
 
   self.endLevel = function() {
@@ -328,7 +276,16 @@ var GamePlayScene = function(game, stage)
 
   self.ready = function()
   {
-    mySlog = new slog("BALLOON", 1);
+    // OGD 1.0: the hand-rolled `slog` was replaced by the opengamedata-log-js
+    // package (bundled into src/utils/ogdlog.bundle.js). window.makeOGDLogger
+    // constructs OGDLogger("BALLOON", "1", "1"); the endpoint and schema version
+    // are the module's shipped defaults (David's ruling 2026-12-15: games
+    // inherit from the module, the package is updated later).
+    //
+    // NOTE: Balloon's simplelog.js POSTed to fielddaylab.wisc.edu/logger/log.php
+    // (no `ogdlogger.` prefix), unlike most Yard games; it now uses whatever
+    // host the package ships.
+    mySlog = makeOGDLogger("BALLOON", "1", "1");
     ctx.font = "12px Open Sans";
 
     //state
